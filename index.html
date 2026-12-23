@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pulse Snake · 动感贪吃蛇</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 30%,#192044,transparent 68%),#070918;color:#f4f7ff;font:14px system-ui,sans-serif}
+main{width:min(92vw,560px,calc(100svh - 235px));min-width:min(320px,92vw);padding:16px 0}
+header,footer,section{display:flex;align-items:center;justify-content:space-between}
+h1{font:italic 1000 clamp(24px,6vw,38px) Arial;letter-spacing:-1.7px;margin:0}em{color:#5effd3}b{color:#ff689d}
+button{font:inherit;color:inherit;cursor:pointer;border:1px solid #394061;background:#1c2240;border-radius:12px;padding:10px 14px;touch-action:manipulation}
+button:hover{filter:brightness(1.18)}
+section{margin:20px 0 12px;color:#9faace;letter-spacing:2px;font-size:12px}
+strong{display:block;font:700 24px monospace;color:white;letter-spacing:1px}
+#score{color:#5effd3}
+canvas{display:block;width:100%;background:#0a1025;border-radius:19px;border:1px solid #424f7c;touch-action:none;box-shadow:0 15px 50px #0005}
+footer{gap:10px;margin:16px 0 12px}
+#play{background:#5effd3;color:#071c23;flex:1;font-weight:800;font-size:16px;border:none;letter-spacing:2px}
+p{text-align:center;color:#a8b2d3;font-size:12px;margin:0}
+</style>
+<main>
+<header><h1><em>PULSE</em> SNAKE</h1><button id="sound">音效 开</button></header>
+<section><div>得分<strong id="score">0000</strong></div><div>连击<strong id="combo">×1</strong></div><div>等级<strong id="level">01</strong></div><div>最高分<strong id="best"></strong></div></section>
+<canvas width="1000" height="1000" aria-label="动感贪吃蛇游戏区"></canvas>
+<footer><button id="play">▶ 开始游戏</button><button id="reset">重新开始</button></footer>
+<p>滑动 / 方向键 / WASD 转向 · 空格暂停<br>4 秒内连续吃到<b>能量球</b>，最高 5 倍得分</p>
+</main>
+<script>
+const $=id=>document.getElementById(id),board=document.querySelector('canvas'),c=board.getContext('2d')
+c.scale(2,2)
+let snake,food,dir,queue,state,points,chain,age,clock,dust,best=0,enabled=true,audio,last=0
+try{best=Number(localStorage.pulseBest)||0}catch{}
+const level=()=>Math.min(10,1+Math.floor((snake.length-6)/4))
+const interval=()=>185-level()*11
+function hud(){
+ for(const [k,v] of Object.entries({score:points,best,level:level(),combo:'×'+chain}))
+ $(k).textContent=String(v).padStart(k==='level'?2:k==='combo'?0:4,'0')
+}
+function mode(s){
+ state=s
+ $('play').textContent={ready:'▶ 开始游戏',run:'Ⅱ 暂停',pause:'▶ 继续',end:'▶ 再来一局',win:'▶ 再来一局'}[s]
+}
+function init(){
+ snake=[8,7,6,5,4,3].map(x=>[x,10]);dir=[1,0];food=[14,10];queue=[];dust=[]
+ points=age=clock=0;chain=1;mode('ready');hud()
+}
+function unlock(){
+ if(enabled&&window.AudioContext){audio??=new AudioContext();audio.resume()}
+}
+function note(f,d=.13){
+ if(!enabled||!audio)return
+ const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime
+ o.frequency.value=f;g.gain.value=.08;g.gain.exponentialRampToValueAtTime(.0001,t+d)
+ o.connect(g).connect(audio.destination);o.start();o.stop(t+d)
+}
+function toggle(){
+ unlock()
+ if(state==='run')return mode('pause')
+ if(state!=='pause')init()
+ mode('run');note(392)
+}
+$('play').onclick=toggle
+$('reset').onclick=()=>{init();toggle()}
+$('sound').onclick=()=>{enabled=!enabled;$('sound').textContent='音效 '+(enabled?'开':'关');unlock();note(660)}
+document.onvisibilitychange=()=>{if(document.hidden&&state==='run')mode('pause')}
+function steer(d){
+ if(state==='ready')toggle()
+ const a=queue.at(-1)||dir
+ if(state==='run'&&queue.length<2&&d[0]*a[0]+d[1]*a[1]===0)queue.push(d)
+}
+const keys={arrowup:[0,-1],arrowdown:[0,1],arrowleft:[-1,0],arrowright:[1,0]}
+document.onkeydown=e=>{
+ const k=e.key.toLowerCase(),d=keys[k]||keys[({w:'arrowup',s:'arrowdown',a:'arrowleft',d:'arrowright'})[k]]
+ if(d||k===' '){e.preventDefault();if(!e.repeat)d?steer(d):toggle()}
+}
+let touch
+board.onpointerdown=e=>{board.setPointerCapture(e.pointerId);touch=[e.clientX,e.clientY]}
+board.onpointermove=e=>{
+ if(!touch)return
+ let x=e.clientX-touch[0],y=e.clientY-touch[1]
+ if(Math.max(Math.abs(x),Math.abs(y))<16)return
+ steer(Math.abs(x)>Math.abs(y)?[Math.sign(x),0]:[0,Math.sign(y)])
+ touch=[e.clientX,e.clientY]
+}
+board.onpointerup=board.onpointercancel=()=>touch=null
+const center=x=>x*25+12.5
+function burst([x,y]){
+ for(let i=0;i<28;i++){let a=i*2.4,r=30+Math.random()*120
+ dust.push({x:center(x),y:center(y),dx:r*Math.cos(a),dy:r*Math.sin(a),life:500})}
+}
+function step(){
+ dir=queue.shift()||dir
+ const [x,y]=snake[0].map((v,i)=>v+dir[i]),eat=food[0]===x&&food[1]===y
+ if(x<0||y<0||x>=20||y>=20||snake.some(([u,v],i)=>u===x&&v===y&&(eat||i<snake.length-1))){
+ burst(snake[0]);note(98,.6);mode('end');return
+ }
+ snake.unshift([x,y])
+ if(!eat){snake.pop();return}
+ burst(food);chain=age>0?Math.min(5,chain+1):1;age=4000;points+=10*chain
+ note([0,523,659,784,988,1047][chain],.3)
+ if(points>best){best=points;try{localStorage.pulseBest=best}catch{}}
+ hud()
+ let free=[]
+ for(let i=0;i<400;i++)if(!snake.some(([u,v])=>u+20*v===i))free.push([i%20,Math.floor(i/20)])
+ if(!free.length){mode('win');food=null;return}
+ food=free[Math.floor(Math.random()*free.length)]
+}
+function dot(x,y,r,color){
+ c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()
+}
+function frame(t){
+ let dt=Math.min(100,t-last);last=t
+ if(state==='run'){
+ clock+=dt
+ if(age>0&&(age-=dt)<=0){chain=1;hud()}
+ while(state==='run'&&clock>=interval()){clock-=interval();step()}
+ }
+ c.clearRect(0,0,500,500)
+ for(let x=0;x<=500;x+=25)for(let y=0;y<=500;y+=25)dot(x,y,1.15,'#293457')
+ if(age>0){c.fillStyle='#ff689d';c.fillRect(0,496,age/8,4)}
+ if(food){
+ const [x,y]=food.map(center),p=(1+Math.sin(t/145))/2
+ dot(x,y,14+p*6,'#ff427527');c.shadowColor='#ff3061';c.shadowBlur=26
+ dot(x,y,8+p,'#ff467e');dot(x-2,y-3,2.6,'#ffdbec');c.shadowBlur=0
+ }
+ const demo=[[13,8],[12,8],[11,8],[10,8],[9,8],[8,8],[8,9],[8,10],[8,11],[9,11],[10,11],[11,11],[12,11],[12,12],[12,13],[11,13],[10,13],[9,13],[8,13],[7,13],[6,13]]
+ const body=state==='ready'?demo:snake
+ for(let i=body.length-1;i>=0;i--){
+ const [x,y]=body[i].map(center),q=i/body.length
+ c.save();c.translate(x,y+(state==='ready'?2*Math.sin(t/245+i*.6):0))
+ c.fillStyle=i?'hsl('+ (162+106*q)+' 94% 65%)':'#85ffe0'
+ c.shadowColor=c.fillStyle;c.shadowBlur=i?10:22
+ let r=11.6-q*q*4
+ c.beginPath();c.roundRect(-r,-r,r*2,r*2,i?6:9);c.fill()
+ if(!i){c.rotate(Math.atan2(dir[1],dir[0]));dot(4,-5,2.7,'#08142b');dot(4,5,2.7,'#08142b')}
+ c.restore()
+ }
+ dust=dust.filter(p=>p.life>0)
+ for(let p of dust){p.life-=dt;p.x+=dt*p.dx/1000;p.y+=dt*p.dy/1000;dot(p.x,p.y,Math.max(0,p.life/160),'#ff86a9')}
+ c.textAlign='center'
+ if(state==='ready'){
+ c.fillStyle='white';c.font='italic 1000 42px Arial';c.fillText('PULSE SNAKE',250,118)
+ c.font='bold 20px sans-serif';c.fillStyle='#72ffdd';c.fillText('动 感 贪 吃 蛇',250,158)
+ c.fillStyle='#abb9da';c.font='17px sans-serif';c.fillText('吃掉能量球，避开墙壁和自己',250,421)
+ }else if(state!=='run'){
+ c.fillStyle='#060921bb';c.fillRect(0,0,500,500);c.fillStyle='white';c.font='bold 36px sans-serif'
+ c.fillText(({end:'游戏结束',win:'完美通关',pause:'已暂停'})[state],250,240)
+ c.fillStyle='#70ffdd';c.font='bold 22px monospace';c.fillText('SCORE  '+points,250,285)
+ }
+ requestAnimationFrame(frame)
+}
+init();requestAnimationFrame(frame)
+</script>
+</html>
